@@ -114,7 +114,10 @@ class MainActivity : ComponentActivity() {
             news = withContext(Dispatchers.IO) { readNews() }
             newsError = ""
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { newsError = "Kunne ikke hente nyheter. Prøv igjen." }
+        catch (e: Exception) {
+            android.util.Log.e("CHCC-News", "News request failed", e)
+            newsError = "Kunne ikke hente nyheter: ${e.javaClass.simpleName}: ${e.localizedMessage ?: "Ukjent feil"}"
+        }
         finally { newsLoading = false }
     }
     BackHandler(enabled = page == 5 && article != null) { article = null }
@@ -413,17 +416,46 @@ private fun barcodeBitmap(value: String): Bitmap {
 private data class NewsArticle(val id: String, val date: String, val title: String, val summary: String, val body: String, val image: String, val category: String, val priority: Boolean)
 
 private fun readNews(): List<NewsArticle> {
-    val connection = (URL(ENDPOINT + "?type=news").openConnection() as HttpURLConnection).apply {
-        connectTimeout = 12000; readTimeout = 12000; instanceFollowRedirects = true
+    var url = URL(ENDPOINT + "?type=news&_ts=" + System.currentTimeMillis())
+    repeat(8) {
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30000
+            readTimeout = 30000
+            instanceFollowRedirects = false
+            useCaches = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+        try {
+            val status = connection.responseCode
+            if (status in listOf(301, 302, 303, 307, 308)) {
+                val location = connection.getHeaderField("Location")
+                    ?: error("HTTP $status: mangler videresending")
+                val next = URL(url, location)
+                if (next.protocol != "https") error("Ugyldig videresending")
+                url = next
+            } else {
+                if (status !in 200..299) error("HTTP $status (${url.host})")
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }.trim().removePrefix("\uFEFF").trim()
+                if (!body.startsWith("[")) {
+                    error("Forventet JSON-liste, fikk " +
+                        (connection.contentType ?: "ukjent innhold") + " fra " + url.host)
+                }
+                val json = JSONArray(body)
+                if (json.length() > 0 && !json.getJSONObject(0).has("ID")) {
+                    error("API returnerte ikke nyheter (ID mangler)")
+                }
+                return (0 until json.length()).map { json.getJSONObject(it) }
+                    .filter { it.optBoolean("Aktiv", false) && it.optString("ID").isNotBlank() && it.optString("Tittel").isNotBlank() }
+                    .map { NewsArticle(it.optString("ID"), it.optString("Dato"), it.optString("Tittel"), it.optString("Korttekst"), it.optString("Innhold"), it.optString("BildeUrl"), it.optString("Kategori"), it.optBoolean("Prioritert")) }
+                    .distinctBy { it.id }.sortedWith(compareByDescending<NewsArticle> { it.priority }.thenByDescending { it.date })
+            }
+        } finally {
+            connection.disconnect()
+        }
     }
-    try {
-        if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
-        val json = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
-        return (0 until json.length()).map { json.getJSONObject(it) }
-            .filter { it.optBoolean("Aktiv", false) && it.optString("ID").isNotBlank() && it.optString("Tittel").isNotBlank() }
-            .map { NewsArticle(it.optString("ID"), it.optString("Dato"), it.optString("Tittel"), it.optString("Korttekst"), it.optString("Innhold"), it.optString("BildeUrl"), it.optString("Kategori"), it.optBoolean("Prioritert")) }
-            .distinctBy { it.id }.sortedWith(compareByDescending<NewsArticle> { it.priority }.thenByDescending { it.date })
-    } finally { connection.disconnect() }
+    error("For mange HTTP-videresendinger")
 }
 
 private fun displayNewsDate(date: String): String = if (date.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) date.substring(8,10) + "." + date.substring(5,7) + "." + date.substring(0,4) else date
