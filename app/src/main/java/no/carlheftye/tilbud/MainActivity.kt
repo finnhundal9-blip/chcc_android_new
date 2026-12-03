@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Article
@@ -83,14 +84,32 @@ private fun readOffers(): List<Offer> {
 }
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { FreshApp() } }
+    private var destination by mutableStateOf<Int?>(null)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        destination = pushDestination(intent)
+        PushNotifications.channels(this)
+        setContent { FreshApp(destination) { destination = null } }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        destination = pushDestination(intent)
+    }
+    override fun onResume() {
+        super.onResume()
+        PushNotifications.sync(this)
+    }
+    private fun pushDestination(intent: Intent): Int? = when(intent.getStringExtra("category")) {
+        "Tilbud" -> 1; "Nyheter" -> 5; "Info" -> 2; else -> null
+    }
 }
 
 @Composable private fun Logo(modifier: Modifier = Modifier) {
     Image(painterResource(R.drawable.chcc_logo), "Carl Heftye Cash & Carry logo", modifier, contentScale = ContentScale.Fit, colorFilter = ColorFilter.tint(Color.White))
 }
 
-@Composable private fun FreshApp() {
+@Composable private fun FreshApp(destination: Int?, consumed: () -> Unit) {
     var page by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val newsPrefs = remember(context) {
@@ -107,6 +126,7 @@ class MainActivity : ComponentActivity() {
     var newsError by remember { mutableStateOf("") }
     var newsRefresh by remember { mutableIntStateOf(0) }
     var article by remember { mutableStateOf<NewsArticle?>(null) }
+    LaunchedEffect(destination) { if (destination != null) { page = destination; article = null; if (destination == 1) { /* page change loads offers */ }; consumed() } }
     val newsOpen = page == 5
     LaunchedEffect(newsOpen, newsRefresh) {
         newsLoading = true
@@ -116,7 +136,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             android.util.Log.e("CHCC-News", "News request failed", e)
-            newsError = "Kunne ikke hente nyheter: ${e.javaClass.simpleName}: ${e.localizedMessage ?: "Ukjent feil"}"
+            newsError = "Kunne ikke hente nyheter. Sjekk internett og prøv igjen."
         }
         finally { newsLoading = false }
     }
@@ -146,7 +166,7 @@ class MainActivity : ComponentActivity() {
     MaterialTheme(colorScheme = darkColorScheme(primary = orange, onPrimary = Color.Black, background = darkBackground, onBackground = whiteText, surface = darkCard, onSurface = whiteText, secondary = orange)) {
         Scaffold(containerColor = darkBackground, bottomBar = {
             NavigationBar(containerColor = Color(0xFF1B1B1B)) {
-                listOf(Triple("Hjem", Icons.Default.Home, 0), Triple("Tilbud", Icons.Default.LocalOffer, 1), Triple("Nyheter", Icons.Default.Article, 5), Triple("Om Carl Heftye", Icons.Default.Info, 2)).forEach { (label, icon, index) ->
+                listOf(Triple("Hjem", Icons.Default.Home, 0), Triple("Tilbud", Icons.Default.LocalOffer, 1), Triple("Nyheter", Icons.Default.Article, 5), Triple("Om oss", Icons.Default.Info, 2), Triple("Innstillinger", Icons.Default.Settings, 6)).forEach { (label, icon, index) ->
                     NavigationBarItem(selected = page == index, onClick = { page = index; article = null }, icon = {
                         if (index == 5) {
                             Box {
@@ -190,6 +210,7 @@ class MainActivity : ComponentActivity() {
                         newsPrefs.edit().putStringSet("read_ids", readIds.toSet()).apply()
                     }
                 }
+                6 -> PushSettings(Modifier.padding(inset))
                 2 -> AboutPage(Modifier.padding(inset))
                 3 -> MemberPage(Modifier.padding(inset), { page = 0 })
                 4 -> CustomerCardPage(Modifier.padding(inset), { page = 0 })
