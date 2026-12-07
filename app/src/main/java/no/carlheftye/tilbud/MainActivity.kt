@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -112,6 +113,10 @@ class MainActivity : ComponentActivity() {
 @Composable private fun FreshApp(destination: Int?, consumed: () -> Unit) {
     var page by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
+    val shopping = remember(context) { ShoppingStore(context.applicationContext) }
+    var shoppingRefresh by remember { mutableIntStateOf(0) }
+    var offerDraft by remember { mutableStateOf<ShoppingEntry?>(null) }
+    LaunchedEffect(shopping, shoppingRefresh) { shopping.refresh(ENDPOINT) }
     val newsPrefs = remember(context) {
         context.getSharedPreferences("chcc_news", Context.MODE_PRIVATE)
     }
@@ -166,7 +171,7 @@ class MainActivity : ComponentActivity() {
     MaterialTheme(colorScheme = darkColorScheme(primary = orange, onPrimary = Color.Black, background = darkBackground, onBackground = whiteText, surface = darkCard, onSurface = whiteText, secondary = orange)) {
         Scaffold(containerColor = darkBackground, bottomBar = {
             NavigationBar(containerColor = Color(0xFF1B1B1B)) {
-                listOf(Triple("Hjem", Icons.Default.Home, 0), Triple("Tilbud", Icons.Default.LocalOffer, 1), Triple("Nyheter", Icons.Default.Article, 5), Triple("Om oss", Icons.Default.Info, 2), Triple("Innstillinger", Icons.Default.Settings, 6)).forEach { (label, icon, index) ->
+                listOf(Triple("Hjem", Icons.Default.Home, 0), Triple("Tilbud", Icons.Default.LocalOffer, 1), Triple("Nyheter", Icons.Default.Article, 5), Triple("Handleliste", Icons.Default.ShoppingCart, 7), Triple("Om oss", Icons.Default.Info, 2), Triple("Innstillinger", Icons.Default.Settings, 6)).forEach { (label, icon, index) ->
                     NavigationBarItem(selected = page == index, onClick = { page = index; article = null }, icon = {
                         if (index == 5) {
                             Box {
@@ -197,7 +202,7 @@ class MainActivity : ComponentActivity() {
                         if (error.isNotBlank()) { Text(error, color = orange); TextButton(onClick = { refresh++ }) { Text("Prøv igjen") } }
                         if (!loading && error.isBlank() && filtered.isEmpty()) Text("Ingen aktive tilbud funnet.", color = whiteText)
                         LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(filtered) { OfferCard(it) }
+                            items(filtered) { offer -> OfferCard(offer) { offerDraft = shopping.offerDraft(offer) } }
                         }
                     }
                 }
@@ -210,11 +215,15 @@ class MainActivity : ComponentActivity() {
                         newsPrefs.edit().putStringSet("read_ids", readIds.toSet()).apply()
                     }
                 }
+                7 -> ShoppingPage(shopping, Modifier.padding(inset)) { shoppingRefresh++ }
                 6 -> PushSettings(Modifier.padding(inset))
                 2 -> AboutPage(Modifier.padding(inset))
                 3 -> MemberPage(Modifier.padding(inset), { page = 0 })
                 4 -> CustomerCardPage(Modifier.padding(inset), { page = 0 })
             }
+        }
+        offerDraft?.let { draft ->
+            ShoppingEntryDialog(draft, { offerDraft = null }, { shopping.upsert(it); offerDraft = null })
         }
     }
 }
@@ -279,7 +288,7 @@ private fun HomePage(
     }
 }
 
-@Composable private fun OfferCard(item: Offer) {
+@Composable private fun OfferCard(item: Offer, onAdd: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), shape = rounded, elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), colors = CardDefaults.cardColors(containerColor = darkCard)) {
         Column {
             if (item.image.startsWith("https://")) AsyncImage(model = item.image, contentDescription = item.name, modifier = Modifier.fillMaxWidth().height(145.dp).background(Color.White), contentScale = ContentScale.Fit)
@@ -289,6 +298,7 @@ private fun HomePage(
                 Text(item.description, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color(0xFFCCCCCC))
                 if (item.group.isNotBlank()) Text(item.group, fontSize = 11.sp, color = orange)
                 Text(NumberFormat.getCurrencyInstance(Locale.forLanguageTag("nb-NO")).format(item.price), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = orange)
+                TextButton(onClick = onAdd) { Text("Legg til i liste") }
             }
         }
     }
