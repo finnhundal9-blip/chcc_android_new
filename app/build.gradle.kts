@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "no.carlheftye.tilbud"
     compileSdk = 35
-    defaultConfig { applicationId = "no.carlheftye.tilbud"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "2.0" }
+    defaultConfig { applicationId = "no.carlheftye.tilbud"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "2.1" }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
