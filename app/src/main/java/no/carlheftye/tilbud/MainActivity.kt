@@ -1,122 +1,96 @@
-            Card(colors = CardDefaults.cardColors(containerColor = darkCard), shape = rounded, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Kundenavn", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(value = nameInput, onValueChange = { if (it.length <= 100) nameInput = it }, label = { Text("Skriv inn kundenavn") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("Kundenummer", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(value = input, onValueChange = { if (it.length <= 32) input = it }, label = { Text("Skriv inn ditt kundenummer") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters), isError = input.isNotEmpty() && !valid)
-                    Text("Tillatt: bokstaver, tall og vanlige tegn (maks 32).", fontSize = 12.sp)
-                    Button(onClick = { val value = input.trim(); val name = nameInput.trim(); prefs.edit().putString(CUSTOMER_KEY, value).putString(CUSTOMER_NAME_KEY, name).apply(); savedId = value; savedName = name; input = value; nameInput = name; editing = false }, enabled = valid && input.trim().isNotEmpty() && nameInput.isNotBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = orange, contentColor = ink)) { Text("Lagre kundekort") }
-                    if (savedId.isNotBlank()) TextButton(onClick = { input = savedId; nameInput = savedName; editing = false }) { Text("Avbryt") }
-                }
-            }
-        } else {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = rounded, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("CHCC KUNDEKORT", fontWeight = FontWeight.Bold, color = ink)
-                    if (savedName.isNotBlank()) Text(savedName, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ink, textAlign = TextAlign.Center)
-                    if (barcode != null) Image(bitmap = barcode, contentDescription = "Code 128 kundestrekkode", modifier = Modifier.fillMaxWidth().height(135.dp), contentScale = ContentScale.Fit)
-                    else Text("Kunne ikke generere strekkoden.", color = terracotta)
-                    Text(savedId, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = ink, textAlign = TextAlign.Center)
-                    Text("CODE 128", fontSize = 11.sp, color = Color.Gray)
-                }
-            }
-            OutlinedButton(onClick = { input = savedId; nameInput = savedName; editing = true }, modifier = Modifier.fillMaxWidth()) { Text("Endre kundekort") }
-        }
-        Text("Kundenavn og kundenummer lagres kun på denne telefonen og kan vises uten internett.", color = whiteText, fontSize = 13.sp, textAlign = TextAlign.Center)
-        Text("Kundekortet er selvregistrert og bekrefter ikke at nummeret tilhører deg.", color = Color.LightGray, fontSize = 12.sp, textAlign = TextAlign.Center)
+package no.carlheftye.tilbud
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.MultiFormatWriter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.NumberFormat
+import java.util.Locale
+
+private const val ENDPOINT = "https://script.google.com/macros/s/AKfycbydt3u876uj1WVQ1ahnzIJmS579DyJKJqLH0KoyTuioZGQQCR6CLA-bbU7GA8pCZMbt/exec"
+private val forest = Color(0xFF285943)
+private val cream = Color(0xFFF8F6EF)
+private val sage = Color(0xFFD9E5D5)
+private val terracotta = Color(0xFFD97842)
+private val ink = Color(0xFF24352D)
+private val orange = Color(0xFFFFA500)
+private val rounded = RoundedCornerShape(18.dp)
+private val darkBackground = Color(0xFF111111)
+private val darkCard = Color(0xFF252525)
+private val whiteText = Color(0xFFF5F5F5)
+
+data class Offer(val name: String, val description: String, val price: Double, val image: String, val group: String)
+
+private fun readOffers(): List<Offer> {
+    val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 12000
+        readTimeout = 12000
+        instanceFollowRedirects = true
     }
+    try {
+        if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
+        val json = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+        return (0 until json.length()).map { json.getJSONObject(it) }
+            .filter { it.optBoolean("Aktiv", false) }
+            .map { Offer(it.optString("Produkt"), it.optString("Beskrivelse"), it.optDouble("Pris", 0.0), it.optString("BildeUrl"), it.optString("Gruppe")) }
+    } finally { connection.disconnect() }
 }
 
-
-private data class NewsArticle(val id: String, val date: String, val title: String, val summary: String, val body: String, val image: String, val category: String, val priority: Boolean)
-
-private fun readNews(): List<NewsArticle> {
-    var url = URL(ENDPOINT + "?type=news&_ts=" + System.currentTimeMillis())
-    repeat(8) {
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 30000
-            readTimeout = 30000
-            instanceFollowRedirects = false
-            useCaches = false
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Cache-Control", "no-cache")
-        }
-        try {
-            val status = connection.responseCode
-            if (status in listOf(301, 302, 303, 307, 308)) {
-                val location = connection.getHeaderField("Location")
-                    ?: error("HTTP $status: mangler videresending")
-                val next = URL(url, location)
-                if (next.protocol != "https") error("Ugyldig videresending")
-                url = next
-            } else {
-                if (status !in 200..299) error("HTTP $status (${url.host})")
-                val body = connection.inputStream.bufferedReader(Charsets.UTF_8)
-                    .use { it.readText() }.trim().removePrefix("\uFEFF").trim()
-                if (!body.startsWith("[")) {
-                    error("Forventet JSON-liste, fikk " +
-                        (connection.contentType ?: "ukjent innhold") + " fra " + url.host)
-                }
-                val json = JSONArray(body)
-                if (json.length() > 0 && !json.getJSONObject(0).has("ID")) {
-                    error("API returnerte ikke nyheter (ID mangler)")
-                }
-                return (0 until json.length()).map { json.getJSONObject(it) }
-                    .filter { it.optBoolean("Aktiv", false) && it.optString("ID").isNotBlank() && it.optString("Tittel").isNotBlank() }
-                    .map { NewsArticle(it.optString("ID"), it.optString("Dato"), it.optString("Tittel"), it.optString("Korttekst"), it.optString("Innhold"), it.optString("BildeUrl"), it.optString("Kategori"), it.optBoolean("Prioritert")) }
-                    .distinctBy { it.id }.sortedWith(compareByDescending<NewsArticle> { it.priority }.thenByDescending { it.date })
-            }
-        } finally {
-            connection.disconnect()
-        }
+class MainActivity : ComponentActivity() {
+    private var destination by mutableStateOf<Int?>(null)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        destination = pushDestination(intent)
+        PushNotifications.channels(this)
+        setContent { FreshApp(destination) { destination = null } }
     }
-    error("For mange HTTP-videresendinger")
-}
-
-private fun displayNewsDate(date: String): String = if (date.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) date.substring(8,10) + "." + date.substring(5,7) + "." + date.substring(0,4) else date
-
-@Composable private fun NewsPage(news: List<NewsArticle>, readIds: Set<String>, loading: Boolean, error: String, modifier: Modifier, onRefresh: () -> Unit, onOpen: (NewsArticle) -> Unit) {
-    Column(modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Nyheter", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = onRefresh) { Text("Oppdater") }
-        }
-        Text("Produktnytt, kampanjer og informasjon fra Carl Heftye Cash & Carry.", color = Color.LightGray, fontSize = 14.sp)
-        Spacer(Modifier.height(14.dp))
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = orange)
-        if (error.isNotBlank()) { Text(error, color = orange); TextButton(onClick = onRefresh) { Text("Prøv igjen") } }
-        if (!loading && error.isBlank() && news.isEmpty()) Text("Ingen aktuelle nyheter.")
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
-            items(news.size) { index ->
-                val item = news[index]
-                Card(modifier = Modifier.fillMaxWidth().clickable { onOpen(item) }, shape = rounded, colors = CardDefaults.cardColors(containerColor = darkCard)) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (item.image.startsWith("https://")) AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.size(104.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (item.category.isNotBlank()) Text(item.category, color = Color.Black, fontSize = 11.sp, modifier = Modifier.background(orange, RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 3.dp))
-                                if (item.id !in readIds) Text("Ny", color = orange, fontSize = 11.sp)
-                            }
-                            Text(item.title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            Text(item.summary, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = Color.LightGray)
-                            Text(displayNewsDate(item.date), fontSize = 11.sp, color = Color.LightGray)
-                        }
-                        Text("›", color = orange, fontSize = 25.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable private fun NewsDetail(item: NewsArticle, modifier: Modifier, onBack: () -> Unit) {
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        TextButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Tilbake til Nyheter") }
-        if (item.image.startsWith("https://")) AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(rounded), contentScale = ContentScale.Fit)
-        if (item.category.isNotBlank()) Text(item.category, color = orange, fontWeight = FontWeight.Bold)
-        Text(item.title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(displayNewsDate(item.date), color = Color.LightGray, fontSize = 13.sp)
-        if (item.summary.isNotBlank()) Text(item.summary, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-        Text(item.body, fontSize = 16.sp, lineHeight = 24.sp)
-    }
-}
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
